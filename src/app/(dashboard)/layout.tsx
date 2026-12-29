@@ -1,6 +1,8 @@
 import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
 import { Sidebar } from "@/components/sidebar";
+import { ProfileNamePrompt } from "@/components/profile-name-prompt";
+import { LiveRefresh } from "@/components/live-refresh";
 import { getInitials } from "@/lib/utils";
 
 type OrgShape = {
@@ -29,6 +31,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   let displayName = "";
   let userEmail = "";
   let firstName = "";
+  let needsName = false;
 
   const cookieStore = await cookies();
   const activeOrgId = cookieStore.get("active_org_id")?.value ?? null;
@@ -44,6 +47,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
     displayName = profile?.full_name || user.email || "User";
     userEmail = profile?.email || user.email || "";
     firstName = profile?.full_name?.split(" ")[0] || "";
+    needsName = !profile?.full_name?.trim();
 
     // Step A: Fetch all organization_members rows (scope=org and scope=component)
     const { data: memberships } = await supabase
@@ -159,6 +163,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
       <main className="flex-1 overflow-auto min-w-0 pt-14 md:pt-0">
         {children}
       </main>
+      {needsName && <ProfileNamePrompt />}
+      {user && <LiveRefresh />}
     </div>
   );
 }

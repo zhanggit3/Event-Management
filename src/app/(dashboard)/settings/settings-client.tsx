@@ -218,6 +218,11 @@ export function SettingsClient({
   }
 
   function initiateRoleChange(member: MemberWithProfile, newRole: string) {
+    if (newRole === member.role) return;
+    if (newRole === "owner") {
+      const name = member.profile.full_name || member.profile.email;
+      if (!window.confirm(`Make ${name} an owner? Owners have full control, including changing roles and removing other owners.`)) return;
+    }
     if (member.role === "admin" && newRole === "member") {
       const adminBlockCount = blockedUsers.filter((b) => b.blocked_by === member.user_id).length;
       setRoleChangeModal({
@@ -568,13 +573,14 @@ export function SettingsClient({
                       </div>
 
                       {/* Role badge / selector */}
-                      {isOwner && !isCurrentUser && member.role !== "owner" ? (
+                      {isOwner && !isCurrentUser ? (
                         <div className="relative">
                           <select
                             value={member.role}
                             onChange={(e) => initiateRoleChange(member, e.target.value)}
                             className="h-7 pl-2 pr-6 bg-white/[0.05] border border-white/10 rounded-full text-[10px] font-semibold uppercase tracking-wide text-white/60 focus:outline-none focus:border-sky-500/50 appearance-none cursor-pointer"
                           >
+                            <option value="owner" className="bg-[#0D0D1C]">Owner</option>
                             <option value="admin" className="bg-[#0D0D1C]">Admin</option>
                             <option value="member" className="bg-[#0D0D1C]">Member</option>
                           </select>
@@ -584,7 +590,7 @@ export function SettingsClient({
                         <RoleBadge role={member.role} />
                       )}
 
-                      {isAdmin && !isCurrentUser && member.role !== "owner" && (
+                      {isAdmin && !isCurrentUser && (member.role !== "owner" || isOwner) && (
                         <button
                           onClick={() => handleRemoveMember(member.id)}
                           disabled={isPending}

@@ -48,29 +48,46 @@ export async function markAllNotificationsRead(): Promise<{ error?: string }> {
   return {};
 }
 
-// Internal helper: called from other server actions. Never call from a browser component.
-// Silently no-ops when recipientId === actorId (unless allowSelfNotify is true).
-export async function createNotificationInternal(params: {
-  recipientId: string;
-  actorId: string | null;
+// Internal helper: called from other server actions after a mutation succeeds.
+// Goes through the notify_users() RPC, which validates the actor, the related record, the link,
+// and drops recipients who are the actor or who can't access the related component.
+// Never throws: a failed notification must not fail the user's action, but it is logged.
+export async function notifyUsers(params: {
+  recipientIds: (string | null | undefined)[];
   type: NotificationType;
   title: string;
   body?: string;
   link?: string;
   relatedTable?: string;
   relatedId?: string;
-  allowSelfNotify?: boolean;
 }): Promise<void> {
-  if (!params.allowSelfNotify && params.actorId && params.recipientId === params.actorId) return;
+  const recipients = [...new Set(params.recipientIds.filter((id): id is string => !!id))];
+  if (recipients.length === 0) return;
   const supabase = await createClient();
-  await supabase.from("notifications").insert({
-    recipient_id: params.recipientId,
-    actor_id: params.actorId ?? null,
-    type: params.type,
-    title: params.title,
-    body: params.body ?? null,
-    link: params.link ?? null,
-    related_table: params.relatedTable ?? null,
-    related_id: params.relatedId ?? null,
+  const { error } = await supabase.rpc("notify_users", {
+    p_recipients: recipients,
+    p_type: params.type,
+    p_title: params.title,
+    p_body: params.body ?? null,
+    p_link: params.link ?? null,
+    p_related_table: params.relatedTable ?? null,
+    p_related_id: params.relatedId ?? null,
   });
+  if (error) console.error(`[notifications] ${params.type} failed:`, error.message);
+}
+
+// Single-recipient convenience wrapper. actorId is always the signed-in user (enforced in the RPC).
+export async function createNotificationInternal(params: {
+  recipientId: string;
+  actorId?: string | null;
+  type: NotificationType;
+  title: string;
+  body?: string;
+  link?: string;
+  relatedTable?: string;
+  relatedId?: string;
+}): Promise<void> {
+  const { recipientId, actorId: _actorId, ...rest } = params;
+  void _actorId;
+  await notifyUsers({ recipientIds: [recipientId], ...rest });
 }

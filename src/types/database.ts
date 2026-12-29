@@ -493,6 +493,7 @@ export type NotificationType =
   | 'task_comment_added'
   | 'task_attachment_added'
   | 'task_updated'
+  | 'activity_assigned'
   | 'invite_accepted'
   | 'joined_via_invite';
 

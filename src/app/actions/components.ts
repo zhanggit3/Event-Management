@@ -380,12 +380,24 @@ export async function updateComponent(componentId: string, updates: {
   if (updates.is_active !== undefined) safe.is_active = updates.is_active;
   if (updates.sort_order !== undefined) safe.sort_order = updates.sort_order;
 
-  const { error } = await supabase
+  if (safe.name !== undefined) {
+    const trimmed = String(safe.name).trim();
+    if (!trimmed) return { error: "Name is required" };
+    if (trimmed.length > 80) return { error: "Name must be 80 characters or fewer" };
+    safe.name = trimmed;
+  }
+
+  // RLS (org admins + component leads) rejects silently with 0 rows, so confirm the save.
+  const { data: updatedRows, error } = await supabase
     .from("components")
     .update(safe)
-    .eq("id", componentId);
+    .eq("id", componentId)
+    .select("id");
 
   if (error) return { error: error.message };
+  if (!updatedRows || updatedRows.length === 0) {
+    return { error: "Only org admins and this component's leads can edit it" };
+  }
 
   revalidatePath(`/events/${eventSlug}`);
   revalidatePath(`/events/${eventSlug}/settings`);

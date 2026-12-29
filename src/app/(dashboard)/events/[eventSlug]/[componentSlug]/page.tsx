@@ -48,6 +48,7 @@ export default async function ComponentPage({ params, searchParams }: PageProps)
   let budget: Budget | null = null;
   let budgetLineItems: BudgetLineItem[] = [];
   let isAdmin = false;
+  let isComponentLead = false;
   let isLockedForUser = false;
   let lockedRequestId: string | null = null;
   let lockedRequestStatus: "pending" | "denied" | null = null;
@@ -136,7 +137,10 @@ export default async function ComponentPage({ params, searchParams }: PageProps)
       const { data: tasksRaw } = await supabase.from("tasks").select("*").eq("component_id", dbComponent.id).order("created_at", { ascending: false });
       const { data: notesRaw } = await supabase.from("notes").select("*, author:created_by(id, full_name, email, avatar_url, created_at)").eq("component_id", dbComponent.id).order("created_at", { ascending: false });
       const { data: teamMembersRaw } = await supabase.from("component_members").select("*").eq("component_id", dbComponent.id).order("created_at", { ascending: true });
-      const { data: orgMembers } = await supabase.from("organization_members").select("profile:user_id(id, full_name, email, avatar_url, created_at)").eq("organization_id", dbEvent.organization_id);
+      // Everyone who can open this component (org-wide members, component-scoped members with a
+      // component_members row, and event guests granted this component) — the pool for tagging/assigning.
+      const { data: componentPeople, error: peopleError } = await supabase.rpc("list_component_people", { p_component: dbComponent.id });
+      if (peopleError) console.error("[component page] list_component_people failed:", peopleError.message);
 
       // Fetch event guests who have been granted access to this specific component
       const { data: eventGuestRows } = await supabase
@@ -171,7 +175,8 @@ export default async function ComponentPage({ params, searchParams }: PageProps)
           };
         });
       teamMembers = [...(teamMembersRaw ?? []), ...guestMembers] as ComponentMember[];
-      members = (orgMembers?.map((m) => m.profile).filter(Boolean) ?? []) as unknown as Profile[];
+      isComponentLead = (teamMembersRaw ?? []).some((m) => m.user_id === user.id && m.role === "lead");
+      members = (componentPeople ?? []) as unknown as Profile[];
 
       const { data: foldersRaw } = await supabase
         .from("component_folders")
@@ -292,7 +297,7 @@ export default async function ComponentPage({ params, searchParams }: PageProps)
 
           {/* Action buttons */}
           <div className="flex items-center gap-2 shrink-0">
-            {user && isAdmin && (
+            {user && (isAdmin || isComponentLead) && (
               <div className="[&>button]:bg-white/[0.06] [&>button]:border [&>button]:border-white/10 [&>button]:text-white/60 [&>button]:rounded-xl [&>button]:hover:bg-white/[0.09] [&>button]:transition-all">
                 <EditComponentDialog
                   componentId={component.id}

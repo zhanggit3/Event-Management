@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import type { TaskCommentWithAuthor } from "@/types/database";
-import { createNotificationInternal } from "@/app/actions/notifications";
+import { notifyUsers } from "@/app/actions/notifications";
 
 export async function getTaskComments(taskId: string): Promise<TaskCommentWithAuthor[]> {
   const supabase = await createClient();
@@ -27,6 +27,8 @@ export async function createTaskComment(
   if (!user) return { error: "Not authenticated" };
   if (!body.trim()) return { error: "Comment cannot be empty" };
 
+  mentions = [...new Set(mentions)];
+
   const { data, error } = await supabase
     .from("task_comments")
     .insert({ task_id: taskId, author_id: user.id, body: body.trim(), mentions })
@@ -45,41 +47,31 @@ export async function createTaskComment(
   if (task) {
     const link = `/events/${eventSlug}/${componentSlug}?task=${taskId}`;
     const bodyPreview = body.trim().slice(0, 100);
-
-    // Notify reporter and assignee about the new comment,
-    // but skip those who are also mentioned (they'll get the higher-priority mention notification instead)
+    const commentId = (data as { id: string }).id;
     const mentionSet = new Set(mentions);
-    const commentTargets = new Set<string>();
-    if (task.reporter_id) commentTargets.add(task.reporter_id);
-    if (task.assigned_to) commentTargets.add(task.assigned_to);
-    for (const userId of commentTargets) {
-      if (!mentionSet.has(userId)) {
-        await createNotificationInternal({
-          recipientId: userId,
-          actorId: user.id,
-          type: "task_comment_added",
-          title: `New comment on "${task.title}"`,
-          body: bodyPreview,
-          link,
-          relatedTable: "task_comments",
-          relatedId: (data as { id: string }).id,
-        });
-      }
-    }
 
-    // Notify each mentioned user
-    for (const mentionedUserId of mentions) {
-      await createNotificationInternal({
-        recipientId: mentionedUserId,
-        actorId: user.id,
-        type: "mention_in_comment",
-        title: `You were mentioned in a comment on "${task.title}"`,
-        body: bodyPreview,
-        link,
-        relatedTable: "task_comments",
-        relatedId: (data as { id: string }).id,
-      });
-    }
+    // Reporter and assignee hear about the comment — unless they're mentioned, in which case
+    // they get the higher-priority mention notification instead.
+    await notifyUsers({
+      recipientIds: [task.reporter_id, task.assigned_to].filter((id) => id && !mentionSet.has(id)),
+      type: "task_comment_added",
+      title: `New comment on "${task.title}"`,
+      body: bodyPreview,
+      link,
+      relatedTable: "task_comments",
+      relatedId: commentId,
+    });
+
+    // Mentioned users who can't access this component are dropped by notify_users().
+    await notifyUsers({
+      recipientIds: [...mentionSet],
+      type: "mention_in_comment",
+      title: `You were mentioned in a comment on "${task.title}"`,
+      body: bodyPreview,
+      link,
+      relatedTable: "task_comments",
+      relatedId: commentId,
+    });
   }
 
   revalidatePath(`/events/${eventSlug}/${componentSlug}`);

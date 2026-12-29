@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import type { TaskAttachmentWithUploader } from "@/types/database";
-import { createNotificationInternal } from "@/app/actions/notifications";
+import { notifyUsers } from "@/app/actions/notifications";
 
 export async function getTaskAttachments(taskId: string): Promise<TaskAttachmentWithUploader[]> {
   const supabase = await createClient();
@@ -44,21 +44,15 @@ export async function createTaskAttachment(
 
   if (task) {
     const link = `/events/${eventSlug}/${componentSlug}?task=${taskId}`;
-    const attachmentTargets = new Set<string>();
-    if (task.reporter_id) attachmentTargets.add(task.reporter_id);
-    if (task.assigned_to) attachmentTargets.add(task.assigned_to);
-    for (const userId of attachmentTargets) {
-      await createNotificationInternal({
-        recipientId: userId,
-        actorId: user.id,
-        type: "task_attachment_added",
-        title: `New attachment on "${task.title}"`,
-        body: fileName,
-        link,
-        relatedTable: "task_attachments",
-        relatedId: (data as { id: string }).id,
-      });
-    }
+    await notifyUsers({
+      recipientIds: [task.reporter_id, task.assigned_to],
+      type: "task_attachment_added",
+      title: `New attachment on "${task.title}"`,
+      body: fileName,
+      link,
+      relatedTable: "task_attachments",
+      relatedId: (data as { id: string }).id,
+    });
   }
 
   revalidatePath(`/events/${eventSlug}/${componentSlug}`);

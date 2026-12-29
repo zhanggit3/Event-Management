@@ -29,3 +29,26 @@ export async function updateProfile(formData: FormData) {
   revalidatePath("/", "layout");
   return { success: true };
 }
+
+// Sets only the display name (used by the "What's your name?" prompt) — leaves job titles untouched.
+export async function setDisplayName(fullName: string): Promise<{ success?: true; error?: string }> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Not authenticated." };
+
+  const name = fullName.trim().replace(/\s+/g, " ");
+  if (name.length < 2) return { error: "Please enter your name." };
+  if (name.length > 80) return { error: "Name must be 80 characters or fewer." };
+
+  const { data, error } = await supabase
+    .from("profiles")
+    .update({ full_name: name })
+    .eq("id", user.id)
+    .select("id");
+
+  if (error) return { error: error.message };
+  if (!data || data.length === 0) return { error: "Could not save your name. Please try again." };
+
+  revalidatePath("/", "layout");
+  return { success: true };
+}

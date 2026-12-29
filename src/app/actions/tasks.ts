@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { createNotificationInternal } from "@/app/actions/notifications";
+import { notifyUsers } from "@/app/actions/notifications";
 
 export async function createTask(formData: FormData) {
   const supabase = await createClient();
@@ -43,9 +43,8 @@ export async function createTask(formData: FormData) {
 
   if (assignedTo && assignedTo !== user.id) {
     const taskId = (data as { id: string }).id;
-    await createNotificationInternal({
-      recipientId: assignedTo,
-      actorId: user.id,
+    await notifyUsers({
+      recipientIds: [assignedTo],
       type: "task_assigned",
       title: `You were assigned to "${title.trim()}"`,
       link: `/events/${eventSlug}/${componentSlug}?task=${taskId}`,
@@ -78,50 +77,57 @@ export async function updateTask(taskId: string, updates: {
     .eq("id", taskId)
     .single();
 
-  const { error } = await supabase.from("tasks").update(updates).eq("id", taskId);
+  if (!currentTask) return { error: "Task not found or you don't have access to it" };
+
+  // RLS rejects unauthorized updates silently (0 rows, no error), so confirm a row actually changed
+  // before telling anyone it did.
+  const { data: updatedRows, error } = await supabase
+    .from("tasks")
+    .update(updates)
+    .eq("id", taskId)
+    .select("id");
   if (error) return { error: error.message };
+  if (!updatedRows || updatedRows.length === 0) {
+    return { error: "You don't have permission to edit this task" };
+  }
 
-  if (currentTask) {
-    const link = `/events/${eventSlug}/${componentSlug}?task=${taskId}`;
+  const link = `/events/${eventSlug}/${componentSlug}?task=${taskId}`;
+  const newAssignee =
+    updates.assigned_to && updates.assigned_to !== currentTask.assigned_to ? updates.assigned_to : null;
 
-    // New assignee notification
-    if (updates.assigned_to && updates.assigned_to !== currentTask.assigned_to) {
-      await createNotificationInternal({
-        recipientId: updates.assigned_to,
-        actorId: user.id,
-        type: "task_assigned",
-        title: `You were assigned to "${currentTask.title}"`,
-        link,
-        relatedTable: "tasks",
-        relatedId: taskId,
-      });
-    }
+  if (newAssignee) {
+    await notifyUsers({
+      recipientIds: [newAssignee],
+      type: "task_assigned",
+      title: `You were assigned to "${updates.title ?? currentTask.title}"`,
+      link,
+      relatedTable: "tasks",
+      relatedId: taskId,
+    });
+  }
 
-    // Task content changed — notify reporter, creator, and current assignee (per AC criterion 13)
-    const hasContentChange =
-      updates.title !== undefined ||
-      updates.description !== undefined ||
-      updates.status !== undefined ||
-      updates.priority !== undefined ||
-      updates.due_date !== undefined;
+  // Task content changed — notify reporter, creator, and assignee (per AC criterion 13).
+  // The newly assigned person already got the "assigned" notification above.
+  const hasContentChange =
+    updates.title !== undefined ||
+    updates.description !== undefined ||
+    updates.status !== undefined ||
+    updates.priority !== undefined ||
+    updates.due_date !== undefined;
 
-    if (hasContentChange) {
-      const updateTargets = new Set<string>();
-      if (currentTask.reporter_id) updateTargets.add(currentTask.reporter_id);
-      if (currentTask.created_by) updateTargets.add(currentTask.created_by);
-      if (currentTask.assigned_to) updateTargets.add(currentTask.assigned_to);
-      for (const userId of updateTargets) {
-        await createNotificationInternal({
-          recipientId: userId,
-          actorId: user.id,
-          type: "task_updated",
-          title: `"${currentTask.title}" was updated`,
-          link,
-          relatedTable: "tasks",
-          relatedId: taskId,
-        });
-      }
-    }
+  if (hasContentChange) {
+    const assigneeAfter = updates.assigned_to !== undefined ? updates.assigned_to : currentTask.assigned_to;
+    const targets = [currentTask.reporter_id, currentTask.created_by, assigneeAfter].filter(
+      (id) => id && id !== newAssignee,
+    );
+    await notifyUsers({
+      recipientIds: targets,
+      type: "task_updated",
+      title: `"${updates.title ?? currentTask.title}" was updated`,
+      link,
+      relatedTable: "tasks",
+      relatedId: taskId,
+    });
   }
 
   revalidatePath(`/events/${eventSlug}/${componentSlug}`);

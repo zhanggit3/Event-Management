@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Users, Plus, Check, Copy, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
+import { Users, Plus, Check, Copy, ChevronDown, ChevronRight, Loader2, UserMinus } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -13,6 +13,7 @@ import {
   createEventInviteWithComponents,
   addEventCollaboratorComponentGrant,
   removeEventCollaboratorComponentGrant,
+  removeEventCollaborator,
 } from "@/app/actions/invites";
 import { isValidEmail } from "@/lib/utils";
 
@@ -168,6 +169,18 @@ export function EventCollaboratorsPanel({
           return { ...c, grants };
         })
       );
+    });
+  }
+
+  function handleRemoveCollaborator(collab: Collaborator) {
+    const name = collab.profile?.full_name || collab.profile?.email || "this collaborator";
+    if (!window.confirm(`Remove ${name} from this event? They will lose access to every component.`)) return;
+    setManageError(null);
+    startTransition(async () => {
+      const result = await removeEventCollaborator(eventId, collab.user_id);
+      if (result.error) { setManageError(result.error); return; }
+      setCollaborators((prev) => prev.filter((c) => c.user_id !== collab.user_id));
+      if (expandedUserId === collab.user_id) setExpandedUserId(null);
     });
   }
 
@@ -359,7 +372,7 @@ export function EventCollaboratorsPanel({
             </div>
           )}
           {collaborators.map((collab) => {
-            const name = collab.profile?.full_name ?? collab.profile?.email ?? collab.user_id;
+            const name = collab.profile?.full_name || collab.profile?.email || "Unknown collaborator";
             const email = collab.profile?.email ?? "";
             const isExpanded = expandedUserId === collab.user_id;
             const grantedComponents = components.filter((c) => isGranted(collab, c.id));
@@ -411,6 +424,16 @@ export function EventCollaboratorsPanel({
                       </span>
                     )}
                   </div>
+
+                  {/* Remove from event */}
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveCollaborator(collab)}
+                    title="Remove from event"
+                    className="shrink-0 p-1 text-white/30 hover:text-red-400 transition-colors ml-2"
+                  >
+                    <UserMinus className="w-3.5 h-3.5" />
+                  </button>
 
                   {/* Manage toggle */}
                   <button

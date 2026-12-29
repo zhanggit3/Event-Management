@@ -41,7 +41,19 @@ export function isSafeUrl(url: string): boolean {
   return /^https?:\/\//i.test(url.trim());
 }
 
-export function renderBody(body: string) {
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Renders a comment: [text](url) links plus highlighted @mentions. `mentionNames` are the
+// display names of the people tagged in this comment, so multi-word names ("@Jane Doe")
+// highlight as a whole; anything else falls back to a single-word @handle.
+export function renderBody(body: string, mentionNames: string[] = []) {
+  const names = [...new Set(mentionNames.filter(Boolean))].sort((a, b) => b.length - a.length);
+  const mentionRe = names.length
+    ? new RegExp(`(@(?:${names.map(escapeRegExp).join("|")})|@\\w+)`, "g")
+    : /(@\w+)/g;
+
   const parts = body.split(/(\[[^\]]+\]\([^)]+\))/g);
   return parts.map((part, i) => {
     const match = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
@@ -58,8 +70,8 @@ export function renderBody(body: string) {
     }
     return (
       <span key={i}>
-        {part.split(/(@\w+)/g).map((s, j) =>
-          s.startsWith("@") ? (
+        {part.split(mentionRe).map((s, j) =>
+          s && s.startsWith("@") ? (
             <span key={j} className="text-indigo-400 font-semibold">{s}</span>
           ) : s
         )}
