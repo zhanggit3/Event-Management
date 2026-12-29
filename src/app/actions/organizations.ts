@@ -164,29 +164,75 @@ export async function inviteMember(formData: FormData) {
   return { success: true, inviteUrl, email, emailSent, emailConfigured };
 }
 
+async function getCallerRole(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  orgId: string,
+  userId: string,
+): Promise<"owner" | "admin" | "member" | null> {
+  const { data } = await supabase
+    .from("organization_members")
+    .select("role")
+    .eq("organization_id", orgId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  return (data?.role as "owner" | "admin" | "member" | undefined) ?? null;
+}
+
 export async function removeMember(memberId: string, orgId: string) {
   const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Not authenticated" };
 
-  const { error } = await supabase
+  const { data: target } = await supabase
+    .from("organization_members")
+    .select("id, role, user_id, organization_id")
+    .eq("id", memberId)
+    .maybeSingle();
+  if (!target || target.organization_id !== orgId) return { error: "Member not found" };
+
+  const callerRole = await getCallerRole(supabase, orgId, user.id);
+  const isSelf = target.user_id === user.id;
+  const allowed =
+    isSelf ||
+    callerRole === "owner" ||
+    (callerRole === "admin" && target.role !== "owner");
+  if (!allowed) return { error: "Only the owner can remove an owner, and only owners/admins can remove members" };
+
+  const { data: deleted, error } = await supabase
     .from("organization_members")
     .delete()
-    .eq("id", memberId);
+    .eq("id", memberId)
+    .select("id");
 
   if (error) return { error: error.message };
+  if (!deleted || deleted.length === 0) return { error: "You don't have permission to remove this member" };
 
   revalidatePath("/settings");
   return { success: true };
 }
 
+const ASSIGNABLE_ROLES = ["owner", "admin", "member"] as const;
+
 export async function updateMemberRole(memberId: string, role: string, orgId: string) {
   const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Not authenticated" };
+  if (!ASSIGNABLE_ROLES.includes(role as (typeof ASSIGNABLE_ROLES)[number])) return { error: "Invalid role" };
 
-  const { error } = await supabase
+  // Only owners change roles — including making someone else an owner.
+  const callerRole = await getCallerRole(supabase, orgId, user.id);
+  if (callerRole !== "owner") return { error: "Only the organization owner can change roles" };
+
+  const { data: updated, error } = await supabase
     .from("organization_members")
     .update({ role })
-    .eq("id", memberId);
+    .eq("id", memberId)
+    .eq("organization_id", orgId)
+    .select("id");
 
+  // The database refuses to demote the last owner; surface that message as-is.
   if (error) return { error: error.message };
+  if (!updated || updated.length === 0) return { error: "You don't have permission to change this role" };
 
   revalidatePath("/settings");
   return { success: true };

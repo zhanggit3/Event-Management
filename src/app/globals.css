@@ -100,3 +100,20 @@ body::before {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255,255,255,0.2);
 }
+
+/* Native form controls follow the dark theme. Without this, the browser renders <select>
+   option lists with a white background while inheriting our white text — the
+   "white text on white background" priority/status/assignee dropdowns. */
+:root {
+  color-scheme: dark;
+}
+
+select option,
+select optgroup {
+  background-color: #0D0D1C;
+  color: #E8EAF0;
+}
+
+select option:checked {
+  background-color: #1E1E35;
+}

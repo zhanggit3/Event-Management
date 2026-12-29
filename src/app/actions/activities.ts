@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createEstimate } from "@/app/actions/estimates";
 import type { Activity, Task } from "@/types/database";
+import { notifyUsers } from "@/app/actions/notifications";
 
 export async function createActivity(formData: FormData) {
   const supabase = await createClient();
@@ -60,6 +61,17 @@ export async function createActivity(formData: FormData) {
 
   if (error) return { error: error.message };
 
+  if (assigneeId && assigneeId !== user.id) {
+    await notifyUsers({
+      recipientIds: [assigneeId],
+      type: "activity_assigned",
+      title: `You were assigned to the activity "${name.trim()}"`,
+      link: `/events/${eventSlug}/${componentSlug}`,
+      relatedTable: "activities",
+      relatedId: (data as { id: string }).id,
+    });
+  }
+
   // Estimates template: eagerly generate the estimate sheet under the new activity.
   // (The estimate page also lazily creates the sheet on first visit as a fallback.)
   if (templateType === "estimate") {
@@ -77,13 +89,37 @@ export async function updateActivity(
   componentSlug: string,
 ) {
   const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Not authenticated" };
 
-  const { error } = await supabase
+  const { data: before } = await supabase
+    .from("activities")
+    .select("assignee_id, name")
+    .eq("id", activityId)
+    .maybeSingle();
+
+  // RLS rejects unauthorized updates silently (0 rows, no error), so confirm the row changed.
+  const { data: updatedRows, error } = await supabase
     .from("activities")
     .update(updates)
-    .eq("id", activityId);
+    .eq("id", activityId)
+    .select("id");
 
   if (error) return { error: error.message };
+  if (!updatedRows || updatedRows.length === 0) {
+    return { error: "You don't have permission to edit this activity" };
+  }
+
+  if (updates.assignee_id && updates.assignee_id !== before?.assignee_id) {
+    await notifyUsers({
+      recipientIds: [updates.assignee_id],
+      type: "activity_assigned",
+      title: `You were assigned to the activity "${updates.name ?? before?.name ?? "an activity"}"`,
+      link: `/events/${eventSlug}/${componentSlug}`,
+      relatedTable: "activities",
+      relatedId: activityId,
+    });
+  }
 
   revalidatePath(`/events/${eventSlug}/${componentSlug}`);
   return { success: true };

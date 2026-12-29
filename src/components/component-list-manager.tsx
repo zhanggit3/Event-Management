@@ -29,7 +29,8 @@ export function ComponentListManager({ components: initialComponents, eventSlug 
   const [dragOverId, setDragOverId] = useState<string | null>(null);
 
   async function handleToggleActive(component: Component) {
-    await updateComponent(component.id, { is_active: !component.is_active }, eventSlug);
+    const result = await updateComponent(component.id, { is_active: !component.is_active }, eventSlug);
+    if (result?.error) { window.alert(result.error); return; }
     setComponents((prev) =>
       prev.map((c) => (c.id === component.id ? { ...c, is_active: !c.is_active } : c))
     );
@@ -42,7 +43,8 @@ export function ComponentListManager({ components: initialComponents, eventSlug 
 
   async function saveEdit(component: Component) {
     if (!editName.trim()) return;
-    await updateComponent(component.id, { name: editName.trim() }, eventSlug);
+    const result = await updateComponent(component.id, { name: editName.trim() }, eventSlug);
+    if (result?.error) { window.alert(result.error); return; }
     setComponents((prev) =>
       prev.map((c) => (c.id === component.id ? { ...c, name: editName.trim() } : c))
     );
@@ -50,7 +52,8 @@ export function ComponentListManager({ components: initialComponents, eventSlug 
   }
 
   async function handleDelete(componentId: string) {
-    await deleteComponent(componentId, eventSlug);
+    const result = await deleteComponent(componentId, eventSlug);
+    if (result?.error) { window.alert(result.error); return; }
     setComponents((prev) => prev.filter((c) => c.id !== componentId));
   }
 

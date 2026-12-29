@@ -51,6 +51,12 @@ export async function createEventInviteWithComponents(
 
   if (componentIds.length === 0) return { error: "Select at least one component" };
 
+  // The event and every component must belong to the org the caller administers.
+  const { data: ev } = await supabase.from("events").select("organization_id").eq("id", eventId).maybeSingle();
+  if (!ev || ev.organization_id !== organizationId) return { error: "Event not found in this organization" };
+  const { data: comps } = await supabase.from("components").select("id").eq("event_id", eventId).in("id", componentIds);
+  if ((comps ?? []).length !== new Set(componentIds).size) return { error: "One or more components don't belong to this event" };
+
   const cleanEmail = email?.toLowerCase().trim() || undefined;
   if (cleanEmail && !isValidEmail(cleanEmail)) {
     return { error: "Please enter a valid email address" };
@@ -185,6 +191,52 @@ export async function removeEventCollaboratorComponentGrant(
   return {};
 }
 
+/**
+ * Remove an external collaborator from an event entirely (all component grants + the
+ * event membership). Caller must be an owner/admin of the event's organization.
+ */
+export async function removeEventCollaborator(
+  eventId: string,
+  userId: string,
+): Promise<{ error?: string }> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Not authenticated" };
+
+  const { data: ev } = await supabase.from("events").select("organization_id, slug").eq("id", eventId).maybeSingle();
+  if (!ev) return { error: "Event not found" };
+
+  const { data: membership } = await supabase
+    .from("organization_members")
+    .select("role")
+    .eq("organization_id", ev.organization_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (!membership || !["owner", "admin"].includes(membership.role)) {
+    return { error: "Only owners and admins can remove collaborators" };
+  }
+
+  const { error: grantErr } = await supabase
+    .from("event_member_components")
+    .delete()
+    .eq("event_id", eventId)
+    .eq("user_id", userId);
+  if (grantErr) return { error: grantErr.message };
+
+  const { data: removed, error } = await supabase
+    .from("event_members")
+    .delete()
+    .eq("event_id", eventId)
+    .eq("user_id", userId)
+    .select("id");
+  if (error) return { error: error.message };
+  if (!removed || removed.length === 0) return { error: "Collaborator not found on this event" };
+
+  revalidatePath(`/events/${ev.slug}`);
+  revalidatePath("/events");
+  return {};
+}
+
 export type InviteScope = "organization" | "event" | "component";
 
 /**
@@ -295,17 +347,9 @@ export async function getInviteToken(token: string): Promise<{
 }> {
   const supabase = await createClient();
 
-  const { data, error } = await supabase
-    .from("invite_tokens")
-    .select(`
-      *,
-      organization:organization_id(id, name, slug),
-      inviter:invited_by(full_name, email),
-      event:event_id(id, name, slug),
-      component:component_id(id, name, slug)
-    `)
-    .eq("token", token)
-    .single();
+  // Invite tokens are not readable from the browser; this SECURITY DEFINER lookup returns
+  // exactly one invite, and only to someone who already holds its secret token.
+  const { data, error } = await supabase.rpc("get_invite_by_token", { p_token: token });
 
   if (error || !data) return { error: "Invite not found" };
 
@@ -335,13 +379,6 @@ export async function consumeInviteToken(token: string): Promise<{
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Not authenticated" };
 
-    // Fetch invite context before consuming
-    const { data: tokenRow } = await supabase
-      .from("invite_tokens")
-      .select("invited_by")
-      .eq("token", token)
-      .single();
-
     const { data, error } = await supabase.rpc("accept_invite", { p_token: token });
 
     if (error) return { error: error.message };
@@ -352,6 +389,7 @@ export async function consumeInviteToken(token: string): Promise<{
       orgName?: string;
       role?: string;
       redirectPath?: string;
+      invitedBy?: string | null;
     } | null;
 
     if (!result) return { error: "No response from invite function" };
@@ -370,7 +408,7 @@ export async function consumeInviteToken(token: string): Promise<{
       });
     }
 
-    if (tokenRow?.invited_by) {
+    if (result.invitedBy) {
       const { data: actorProfile } = await supabase
         .from("profiles")
         .select("full_name")
@@ -378,7 +416,7 @@ export async function consumeInviteToken(token: string): Promise<{
         .single();
 
       await createNotificationInternal({
-        recipientId: tokenRow.invited_by,
+        recipientId: result.invitedBy,
         actorId: user.id,
         type: "invite_accepted",
         title: `${actorProfile?.full_name ?? "Someone"} accepted your invitation to ${result.orgName ?? ""}`,

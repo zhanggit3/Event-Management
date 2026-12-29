@@ -21,6 +21,7 @@ const PROTECTED_PREFIXES = [
   "/events",
   "/onboarding",
   "/company",
+  "/my-work",
 ];
 
 // Exact protected paths (dashboard home)

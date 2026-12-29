@@ -449,8 +449,12 @@ function ActivityRow({
 
   function cycleStatus(task: TaskWithAssignee) {
     const next: Task["status"] = task.status === "todo" ? "in_progress" : task.status === "in_progress" ? "done" : "todo";
+    const prev = task.status;
     onTaskStatusChange(task.id, next);
-    updateTask(task.id, { status: next }, eventSlug, componentSlug);
+    updateTask(task.id, { status: next }, eventSlug, componentSlug).then((result) => {
+      // Roll back the optimistic change if the save was rejected.
+      if (result?.error) onTaskStatusChange(task.id, prev);
+    });
   }
 
   return (
