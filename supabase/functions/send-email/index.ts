@@ -68,9 +68,9 @@ function copyFor(action: string): Copy {
       return {
         subject: "Confirm your Diony email",
         heading: "Confirm your email",
-        intro: "Confirm this email address to activate your Diony account.",
+        intro: "Enter the code below on the sign-up screen, or click the button to confirm this email address and activate your Diony account.",
         cta: "Confirm email",
-        note: "If you didn't create a Diony account, you can safely ignore this email.",
+        note: "The code and link expire in 1 hour. If you didn't create a Diony account, you can safely ignore this email.",
       };
     case "magiclink":
       return {
@@ -124,9 +124,21 @@ function copyFor(action: string): Copy {
  * (src/lib/email/invite-email.ts). Explicit bgcolor attributes so Gmail/Outlook
  * render the dark surface even when they strip <body>/<html> CSS.
  */
-function renderEmail(action: string, confirmationUrl: string): { subject: string; html: string } {
+function renderEmail(
+  action: string,
+  confirmationUrl: string,
+  code?: string,
+): { subject: string; html: string } {
   const c = copyFor(action);
   const url = esc(confirmationUrl);
+  const codeBlock = code
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 22px;">
+              <tr><td align="center" bgcolor="#151528" style="background-color:#151528;border:1px solid #2A2A44;border-radius:10px;padding:16px 12px;">
+                <div style="font-size:11px;letter-spacing:.12em;color:#9AA1B2;text-transform:uppercase;margin:0 0 8px;">Your verification code</div>
+                <div style="font-family:'Courier New',Courier,monospace;font-size:30px;font-weight:700;letter-spacing:.3em;color:#FFFFFF;">${esc(code)}</div>
+              </td></tr>
+            </table>`
+    : "";
   const html = `<!doctype html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/></head>
   <body style="margin:0;padding:0;background-color:#05050F;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#05050F" style="background-color:#05050F;">
@@ -136,6 +148,7 @@ function renderEmail(action: string, confirmationUrl: string): { subject: string
           <tr><td bgcolor="#0D0D1C" style="background-color:#0D0D1C;border:1px solid #232336;border-radius:14px;padding:28px 24px;color:#E8EAF0;">
             <h1 style="font-size:22px;font-weight:700;margin:0 0 14px;color:#FFFFFF;">${c.heading}</h1>
             <p style="font-size:15px;color:#A0A8B8;margin:0 0 22px;">${c.intro}</p>
+            ${codeBlock}
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;">
               <tr><td align="center" bgcolor="#6366F1" style="background-color:#6366F1;border-radius:10px;">
                 <a href="${url}" style="display:block;padding:14px 20px;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:15px;">${c.cta} &rarr;</a>
@@ -187,7 +200,7 @@ Deno.serve(async (req) => {
     });
   }
 
-  const { token_hash, token_hash_new, redirect_to, email_action_type } = email_data;
+  const { token, token_hash, token_hash_new, redirect_to, email_action_type } = email_data;
 
   // The "confirm new email" leg of an email change is verified with token_hash_new,
   // not token_hash — using the wrong one builds a verify link GoTrue will reject.
@@ -196,13 +209,33 @@ Deno.serve(async (req) => {
 
   // GoTrue verify endpoint consumes the token and 302-redirects to redirect_to
   // (appending the PKCE ?code= for the @supabase/ssr exchange in our callback).
-  const confirmationUrl =
+  let confirmationUrl =
     `${SUPABASE_URL}/auth/v1/verify` +
     `?token=${encodeURIComponent(verifyTokenHash)}` +
     `&type=${encodeURIComponent(email_action_type)}` +
     `&redirect_to=${encodeURIComponent(redirect_to)}`;
 
-  const { subject, html } = renderEmail(email_action_type, confirmationUrl);
+  // Signup confirmation: link straight to the app's callback with token_hash so
+  // it is verified server-side via verifyOtp. Unlike the PKCE ?code= flow this
+  // works even when the email is opened in a different browser/device than the
+  // one used to sign up. Only when redirect_to is the app callback route.
+  if (email_action_type === "signup") {
+    try {
+      const target = new URL(redirect_to);
+      if (target.pathname === "/api/auth/callback") {
+        target.searchParams.set("token_hash", token_hash);
+        target.searchParams.set("type", "signup");
+        confirmationUrl = target.toString();
+      }
+    } catch {
+      // keep the GoTrue verify link
+    }
+  }
+
+  // Show the one-time code for signup so users can type it on the sign-up screen.
+  const code = email_action_type === "signup" && token ? token : undefined;
+
+  const { subject, html } = renderEmail(email_action_type, confirmationUrl, code);
 
   // Send via Resend with one retry on transient failure. Auth emails are
   // time-sensitive (password reset, signup) and a single blip shouldn't strand

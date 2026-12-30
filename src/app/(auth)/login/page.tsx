@@ -6,15 +6,24 @@ import { useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { consumeInviteToken } from "@/app/actions/invites";
 import { DionyLogo } from "@/components/diony-logo";
+import { VerifyEmailStep, signupRedirectUrl } from "@/components/verify-email-step";
+
+const CALLBACK_ERRORS: Record<string, string> = {
+  verify_failed: "That verification link is invalid or has expired. Sign in to get a new code.",
+  auth_callback_failed: "That link is invalid or has expired. Please try again.",
+};
 
 function LoginForm() {
   const searchParams = useSearchParams();
   const inviteToken = searchParams.get("invite");
   const resetSuccess = searchParams.get("reset") === "success";
+  const callbackError = CALLBACK_ERRORS[searchParams.get("error") ?? ""] ?? null;
 
   const [inviteOrgName, setInviteOrgName] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(callbackError);
   const [loading, setLoading] = useState(false);
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
+  const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
@@ -38,28 +47,64 @@ function LoginForm() {
       const supabase = createClient();
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) {
+        // Correct password but the email was never verified: switch to the
+        // verify step and send a fresh code.
+        if (error.code === "email_not_confirmed" || /not confirmed/i.test(error.message)) {
+          const { error: resendError } = await supabase.auth.resend({
+            type: "signup",
+            email,
+            options: { emailRedirectTo: signupRedirectUrl() },
+          });
+          setVerifyNotice(
+            resendError
+              ? "Your email isn't verified yet. Enter the code from your earlier email, or request a new one shortly."
+              : "Your email isn't verified yet. We just sent you a new code.",
+          );
+          setUnverifiedEmail(email);
+          setLoading(false);
+          return;
+        }
         formRef.current?.reset();
         setError("The email or password is incorrect, please try again.");
         setLoading(false);
         return;
       }
 
-      let redirectPath = "/";
-      if (inviteToken) {
-        const result = await consumeInviteToken(inviteToken);
-        if (result.error) {
-          setError(result.error);
-          setLoading(false);
-          return;
-        }
-        if (result.data?.redirectPath) redirectPath = result.data.redirectPath;
-      }
-
-      window.location.href = redirectPath;
+      await finishSignIn();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
       setLoading(false);
     }
+  }
+
+  async function finishSignIn() {
+    let redirectPath = "/";
+    if (inviteToken) {
+      const result = await consumeInviteToken(inviteToken);
+      if (result.error) {
+        setUnverifiedEmail(null);
+        setError(result.error);
+        setLoading(false);
+        return;
+      }
+      if (result.data?.redirectPath) redirectPath = result.data.redirectPath;
+    }
+    window.location.href = redirectPath;
+  }
+
+  if (unverifiedEmail) {
+    return (
+      <div className="w-full max-w-sm mx-auto">
+        <div className="bg-white/[0.04] border border-white/10 rounded-2xl p-8 backdrop-blur-sm shadow-2xl shadow-black/40">
+          <VerifyEmailStep
+            email={unverifiedEmail}
+            initialInfo={verifyNotice}
+            onVerified={finishSignIn}
+            onBack={() => setUnverifiedEmail(null)}
+          />
+        </div>
+      </div>
+    );
   }
 
   return (

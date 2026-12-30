@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { DionyLogo } from "@/components/diony-logo";
+import { VerifyEmailStep, signupRedirectUrl } from "@/components/verify-email-step";
 
 interface InviteContext {
   orgName: string;
@@ -18,6 +19,7 @@ function SignupForm() {
   const [inviteContext, setInviteContext] = useState<InviteContext | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
 
   useEffect(() => {
     if (!inviteToken) return;
@@ -37,7 +39,11 @@ function SignupForm() {
     const password = formData.get("password") as string;
 
     const supabase = createClient();
-    const { error: signupError } = await supabase.auth.signUp({ email, password });
+    const { data, error: signupError } = await supabase.auth.signUp({
+      email,
+      password,
+      options: { emailRedirectTo: signupRedirectUrl() },
+    });
 
     if (signupError) {
       setError(signupError.message);
@@ -45,6 +51,16 @@ function SignupForm() {
       return;
     }
 
+    // Supabase returns a user with no identities when the email is already
+    // registered and confirmed (no email is sent in that case).
+    if (data.user && (data.user.identities?.length ?? 0) === 0) {
+      setError("An account with this email already exists. Please sign in instead.");
+      setLoading(false);
+      return;
+    }
+
+    // Persist the invite before verification so onboarding can pick it up,
+    // whether the user enters the code here or clicks the email link.
     if (inviteToken) {
       localStorage.setItem("pending_invite_token", inviteToken);
       if (inviteContext?.orgName) {
@@ -52,7 +68,33 @@ function SignupForm() {
       }
     }
 
-    window.location.href = "/onboarding/profile";
+    if (data.session) {
+      // Email confirmation disabled on the project — already signed in.
+      window.location.href = "/onboarding/profile";
+      return;
+    }
+
+    setLoading(false);
+    setPendingEmail(email);
+  }
+
+  if (pendingEmail) {
+    return (
+      <div className="w-full max-w-sm mx-auto">
+        <div className="bg-white/[0.04] border border-white/10 rounded-2xl p-8 backdrop-blur-sm shadow-2xl shadow-black/40">
+          <VerifyEmailStep
+            email={pendingEmail}
+            onVerified={() => {
+              window.location.href = "/onboarding/profile";
+            }}
+            onBack={() => {
+              setPendingEmail(null);
+              setError(null);
+            }}
+          />
+        </div>
+      </div>
+    );
   }
 
   const emailValue = inviteContext?.email ?? "";
