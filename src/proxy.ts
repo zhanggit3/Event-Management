@@ -71,8 +71,12 @@ export async function proxy(request: NextRequest) {
 
   // IMPORTANT: call getUser() (not getSession()) to validate the session server-side
   const {
-    data: { user },
+    data: { user: sessionUser },
   } = await supabase.auth.getUser();
+
+  // Defense in depth: a session whose email was never verified is treated as
+  // signed out, so it can't reach the app (and /login stays reachable to verify).
+  const user = sessionUser?.email_confirmed_at ? sessionUser : null;
 
   const { pathname } = request.nextUrl;
 
